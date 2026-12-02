@@ -153,7 +153,7 @@ fun ExpensePickerDialog(
         qq.isEmpty() || e.note.contains(qq, true) ||
             (e.categoryId?.let { catById[it]?.name }?.contains(qq, true) == true) ||
             (e.amount / 10).toString().contains(Fa.toEn(qq))
-    }.sortedWith(if (returnMode) compareByDescending<Tx> { it.ts } else compareByDescending<Tx> { it.shared }.thenByDescending { it.ts })
+    }.sortedByDescending { it.ts }
     val loans = if (returnMode) emptyList() else Loans.open(txs).filter { o ->
         val qq = q.trim()
         o.loan.ts <= deposit.ts + 60_000 &&
