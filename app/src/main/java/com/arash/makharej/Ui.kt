@@ -529,6 +529,8 @@ fun MainScreen(startTab: Int = 0, startIncome: Boolean = false) {
             try { OtpNoteCleanup.run(ctx) } catch (_: Exception) {}
             pr.edit().putBoolean("otpNotesCleared", true).apply()
         }
+        // عدد دارایی امروز؛ هر بار که اپ باز می‌شود آخرین عدد همان روز ذخیره می‌شود
+        try { DailyWealth.snapshotNow(ctx, db) } catch (_: Exception) {}
     }
 
     val tabs = listOf(

@@ -213,12 +213,12 @@ object Wealth {
      * آخرین مانده‌ی هر بانک. اگر موجودی دستی تازه‌تر از آخرین پیامک باشد، همان مبنا می‌شود
      * و تراکنش‌های بعد از آن (که مانده ندارند) رویش اعمال می‌شوند.
      */
-    fun latestBalances(ctx: Context, txs: List<Tx>, trades: List<StockTrade> = emptyList()): List<Tx> {
+    fun latestBalances(ctx: Context, txs: List<Tx>, trades: List<StockTrade> = emptyList(), asOf: Long = Long.MAX_VALUE): List<Tx> {
         val banks = (txs.filter { it.balance != null && it.bank != Banks.MANUAL }.map { it.bank } +
-            Banks.all(ctx).filter { manual(ctx, it) != null }).distinct()
+            Banks.all(ctx).filter { b -> manual(ctx, b)?.let { m -> m.second <= asOf } == true }).distinct()
         return banks.mapNotNull { bank ->
             val sms = txs.filter { it.bank == bank && it.balance != null }.maxByOrNull { it.ts }
-            val man = manual(ctx, bank)
+            val man = manual(ctx, bank)?.takeIf { it.second <= asOf }
             val anchor = when {
                 man != null && (sms == null || man.second > sms.ts) -> Tx(
                     isExpense = false, amount = 0, balance = man.first, jDate = "", time = "",
@@ -370,6 +370,7 @@ fun AssetsTab(txs: List<Tx>, db: AppDb, cats: List<Category> = emptyList()) {
         val prev = Wealth.snapshotParts(ctx, Jalali.currentYm())
         if (inv == 0L && prev != null && prev.second > 0) return@LaunchedEffect // سرمایه‌گذاری هنوز نرسیده
         Wealth.saveSnapshot(ctx, total, bankTotal + giftTotal, inv)
+        DailyWealth.save(ctx, total, bankTotal + giftTotal, inv)
         // برای «تحلیل»: ترکیب دارایی و بزرگ‌ترین سهم
         val byKind = { ks: Set<String> -> assets.filter { it.kind in ks }.sumOf { values[it.id] ?: 0L } }
         val active = holdings.filter { it.qty > 0 }
@@ -433,14 +434,10 @@ fun AssetsTab(txs: List<Tx>, db: AppDb, cats: List<Category> = emptyList()) {
                             )
                         }
                     }
-                    // ماه جاری همیشه از عدد زنده‌ی بالای صفحه
-                    val curYm = Jalali.currentYm()
-                    val snaps = Wealth.snapshots(ctx).filter { it.first != curYm } + listOfNotNull((curYm to total).takeIf { total > 0 })
-                    if (snaps.size >= 2) {
+                    // سه نمودار (مجموع، بانک‌ها، سرمایه‌گذاری)؛ عدد امروز و ماه جاری از عدد زنده‌ی بالای صفحه
+                    if (total > 0) {
                         Spacer(Modifier.height(12.dp))
-                        WealthChart(snaps.takeLast(12)) { ym ->
-                            if (ym == curYm) (bankTotal + giftTotal) to (investTotal + stockTotal) else Wealth.snapshotParts(ctx, ym)
-                        }
+                        WealthCharts(txs, trades, giftCards, total, bankTotal + giftTotal, investTotal + stockTotal, tick)
                     }
                 }
             }
@@ -705,112 +702,6 @@ private fun AssetRow(icon: ImageVector, color: Color, title: String, sub: String
             if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(value, fontWeight = FontWeight.Bold)
-    }
-}
-
-/** نمودار ساده‌ی جمع دارایی ماه به ماه */
-@Composable
-private fun WealthChart(points: List<Pair<Int, Long>>, parts: (Int) -> Pair<Long, Long>?) {
-    val accent = MaterialTheme.colorScheme.primary
-    val grid = MaterialTheme.colorScheme.outlineVariant
-    val label = MaterialTheme.colorScheme.onSurfaceVariant
-    val ink = MaterialTheme.colorScheme.onSurface
-    val surface = MaterialTheme.colorScheme.surface
-    val tm = androidx.compose.ui.text.rememberTextMeasurer()
-    val small = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
-    var sel by remember(points.size) { mutableStateOf(points.lastIndex) }
-    // محور: از عددی گرد کمی پایین‌تر از کمترین ماه، تا تغییرهای کوچک بزرگ دیده نشوند
-    val maxV = points.maxOf { it.second }
-    val minV = points.minOf { it.second }
-    val span = (maxV - minV).coerceAtLeast(maxV / 10).coerceAtLeast(10_000_000L)
-    val stepCands = listOf(1L, 2L, 5L, 10L, 20L, 25L, 50L, 100L, 200L, 250L, 500L, 1000L, 2000L, 5000L, 10000L).map { it * 10_000_000L }
-    val step = stepCands.firstOrNull { it * 3 >= span * 1.2 } ?: stepCands.last()
-    val lo = ((minV - span / 5) / step).coerceAtLeast(0) * step
-    val hi = ((maxV + span / 5 + step - 1) / step) * step
-
-    // تغییر ماه آخر نسبت به ماه قبل
-    if (points.size >= 2) {
-        val last = points.last().second
-        val prev = points[points.size - 2].second
-        val d = last - prev
-        val pct = if (prev != 0L) d * 1000 / prev else 0L
-        Text(
-            (if (d >= 0) "+" else "−") + millionsText(kotlin.math.abs(d)) + "  (" + Fa.toFa((kotlin.math.abs(pct) / 10.0).toString()).replace('.', '٫') + "٪" +
-                (if (d >= 0) "+" else "−") + ")  نسبت به " + Fa.monthName(points[points.size - 2].first),
-            Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
-            color = if (d >= 0) IncomeColor else ExpenseColor
-        )
-        Spacer(Modifier.height(6.dp))
-    }
-    val n = points.size
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
-        Canvas(
-            Modifier.fillMaxWidth().height(200.dp).pointerInput(n) {
-                detectTapGestures { p ->
-                    val left = 34.dp.toPx(); val right = size.width - 16.dp.toPx()
-                    val stepX = if (n > 1) (right - left) / (n - 1) else 0f
-                    sel = if (n > 1) ((p.x - left) / stepX).roundToInt().coerceIn(0, n - 1) else 0
-                }
-            }
-        ) {
-            val left = 34.dp.toPx(); val right = size.width - 16.dp.toPx()
-            val top = 26.dp.toPx(); val bottom = size.height - 24.dp.toPx()
-            fun y(v: Long) = bottom - ((v - lo).toFloat() / (hi - lo).toFloat()) * (bottom - top)
-            var g = lo
-            while (g <= hi) {
-                val gy = y(g)
-                drawLine(grid, Offset(left, gy), Offset(right, gy), strokeWidth = 1f)
-                val t = tm.measure(mil(g), small.copy(color = label))
-                drawText(t, topLeft = Offset(left - t.size.width - 4.dp.toPx(), gy - t.size.height / 2f))
-                g += step
-            }
-            val stepX = if (n > 1) (right - left) / (n - 1) else 0f
-            val pts = points.mapIndexed { i, p -> Offset(if (n > 1) left + i * stepX else (left + right) / 2, y(p.second)) }
-            if (n >= 2) {
-                val path = Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) } }
-                val area = Path().apply { addPath(path); lineTo(pts.last().x, bottom); lineTo(pts.first().x, bottom); close() }
-                drawPath(area, accent.copy(alpha = 0.10f))
-                drawPath(path, accent, style = Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
-            }
-            pts.forEachIndexed { i, o ->
-                if (i == sel) drawCircle(accent, 6.dp.toPx(), o)
-                else { drawCircle(surface, 4.5.dp.toPx(), o); drawCircle(accent, 4.5.dp.toPx(), o, style = Stroke(2.dp.toPx())) }
-                // عدد هر ماه بالای نقطه
-                val vt = tm.measure(mil(points[i].second), small.copy(color = if (i == sel) accent else ink, fontWeight = FontWeight.Bold))
-                drawText(vt, topLeft = Offset((o.x - vt.size.width / 2f).coerceIn(0f, size.width - vt.size.width), (o.y - vt.size.height - 6.dp.toPx()).coerceAtLeast(0f)))
-                // اسم ماه زیر محور
-                val mt = tm.measure(Fa.monthName(points[i].first), small.copy(color = if (i == sel) accent else label, fontWeight = if (i == sel) FontWeight.Bold else FontWeight.Normal))
-                drawText(mt, topLeft = Offset((o.x - mt.size.width / 2f).coerceIn(0f, size.width - mt.size.width), bottom + 6.dp.toPx()))
-            }
-        }
-    }
-    Text("میلیون تومان", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, color = label, textAlign = androidx.compose.ui.text.style.TextAlign.End)
-    // ریز ماه انتخاب‌شده
-    val (ym, tot) = points[sel]
-    val pr = parts(ym)
-    Column(
-        Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)).padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
-        Row {
-            Text(Fa.monthName(ym) + " " + Fa.toFa((ym / 100).toString()), Modifier.weight(1f), fontWeight = FontWeight.Bold)
-            Text(Fa.toman(tot), fontWeight = FontWeight.Bold)
-        }
-        if (pr != null) {
-            Row(Modifier.padding(top = 4.dp)) {
-                Text("بانک‌ها", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                Text(millionsText(pr.first), style = MaterialTheme.typography.bodySmall)
-            }
-            Row(Modifier.padding(top = 2.dp)) {
-                Text("سرمایه‌گذاری و سهام", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                Text(millionsText(pr.second), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Text(
-            if (sel == points.lastIndex) "عدد ماه جاری با هر بار باز شدن این صفحه به‌روز می‌شود" else "آخرین عددی که در این ماه دیده شد · روی ماه دیگری بزن",
-            style = MaterialTheme.typography.labelSmall, color = label, modifier = Modifier.padding(top = 4.dp)
-        )
     }
 }
 
