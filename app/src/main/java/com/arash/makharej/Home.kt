@@ -258,6 +258,14 @@ fun HomeTab(
         .sortedByDescending { it.sum }
     var openCat by rememberSaveable(ym) { mutableStateOf<Long?>(null) }
     var openInc by rememberSaveable(ym) { mutableStateOf<Long?>(null) }
+    // ویرایش تراکنش از ریز دسته‌ها. ردیف‌های «چند دسته» ساختگی‌اند (شناسه‌ی منفی)؛ ویرایش روی تراکنش اصلی باز می‌شود
+    var editing by remember { mutableStateOf<Tx?>(null) }
+    val openEdit: (Tx) -> Unit = { t ->
+        editing = if (t.id >= 0) t else {
+            val origId = Splits.byTx.entries.firstOrNull { e -> e.value.any { it.id == -t.id } }?.key
+            txs.firstOrNull { it.id == origId } ?: t
+        }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -375,7 +383,7 @@ fun HomeTab(
                     // درآمد انتخاب‌شده: فهرست درآمدها بالا می‌آید
                     if (openInc != null && incSlices.isNotEmpty()) {
                         Text("درآمدها", fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, bottom = 4.dp))
-                        CatBreakdown(incSlices, totalIn, openInc, IncomeColor, prev = prevInByCat) { k -> openInc = if (openInc == k) null else k }
+                        CatBreakdown(incSlices, totalIn, openInc, IncomeColor, prev = prevInByCat, onEdit = openEdit) { k -> openInc = if (openInc == k) null else k }
                         Spacer(Modifier.height(10.dp))
                         Text("خرج‌ها", fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, bottom = 4.dp))
                     }
@@ -426,25 +434,7 @@ fun HomeTab(
                             }
                             if (open) {
                                 Spacer(Modifier.height(8.dp))
-                                s.items.groupBy { it.note.trim() }
-                                    .map { (note, l) -> Triple(note.ifEmpty { "بدون توضیح" }, l.sumOf { it.eff }, l.size) }
-                                    .sortedWith(compareBy<Triple<String, Long, Int>> { it.first == "بدون توضیح" }.thenByDescending { it.second })
-                                    .forEach { (note, sum, n) ->
-                                        Row(
-                                            Modifier.fillMaxWidth().padding(start = 54.dp, top = 4.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(note, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(
-                                                    Fa.toFa(n.toString()) + " بار",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            Text(Fa.toman(sum), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
+                                NoteGroups(s.items, onEdit = openEdit)
                             }
                         }
                     }
@@ -452,7 +442,7 @@ fun HomeTab(
                     if (openInc == null && incSlices.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         Text("درآمدها", fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, bottom = 4.dp))
-                        CatBreakdown(incSlices, totalIn, openInc, IncomeColor, prev = prevInByCat) { k -> openInc = k; openCat = null }
+                        CatBreakdown(incSlices, totalIn, openInc, IncomeColor, prev = prevInByCat, onEdit = openEdit) { k -> openInc = k; openCat = null }
                     }
                 }
             }
@@ -463,6 +453,8 @@ fun HomeTab(
         // ---- تحلیل ماه (پایین صفحه‌ی خانه؛ روی گوشی، بدون ارسال داده)
         item { InsightsCard(txs, cats, dues, ym) }
     }
+
+    editing?.let { t -> EditDialog(t, cats, AppDb.get(homeCtx)) { editing = null } }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -542,7 +534,7 @@ class CatSlice(val key: Long, val name: String, val color: Color, val icon: Imag
 @Composable
 fun CatBreakdown(
     slices: List<CatSlice>, total: Long, openKey: Long?, amountColor: Color,
-    prev: Map<Long, Long>? = null, expense: Boolean = false, onToggle: (Long) -> Unit
+    prev: Map<Long, Long>? = null, expense: Boolean = false, onEdit: (Tx) -> Unit = {}, onToggle: (Long) -> Unit
 ) {
     val ordered = if (openKey != null) slices.sortedByDescending { it.key == openKey } else slices
     ordered.forEach { s ->
@@ -590,25 +582,7 @@ fun CatBreakdown(
             }
             if (open) {
                 Spacer(Modifier.height(8.dp))
-                s.items.groupBy { it.note.trim() }
-                    .map { (note, l) -> Triple(note.ifEmpty { "بدون توضیح" }, l.sumOf { it.eff }, l.size) }
-                    .sortedWith(compareBy<Triple<String, Long, Int>> { it.first == "بدون توضیح" }.thenByDescending { it.second })
-                    .forEach { (note, sum, n) ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 54.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(note, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    Fa.toFa(n.toString()) + " بار",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(Fa.toman(sum), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                NoteGroups(s.items, onEdit = onEdit)
             }
         }
     }
