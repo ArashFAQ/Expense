@@ -360,12 +360,17 @@ fun RepayPicker(deposit: Tx, txs: List<Tx>, cats: List<Category>, onDone: () -> 
     var selling by remember { mutableStateOf(false) }
     var returning by remember { mutableStateOf(false) }
     var reimb by remember { mutableStateOf(false) }
+    var splitSel by remember { mutableStateOf<List<Tx>?>(null) }
+    var splitDang by remember { mutableStateOf(false) }
+    val sp = splitSel
     val t = target
     val sf = settleFrom
     when {
+        sp != null -> SplitAllocDialog(deposit, sp, dang = splitDang, onDone = onDone, onDismiss = { splitSel = null })
         returning -> ExpensePickerDialog(
             deposit, txs, cats, onPick = { e -> scope.launch { Refunds.linkReturn(ctx, deposit.id, e.id); onDone() } },
-            onDismiss = { returning = false }, returnMode = true
+            onDismiss = { returning = false }, returnMode = true,
+            onPickMany = { l -> returning = false; splitDang = false; splitSel = l }
         )
         reimb -> ReimbPicker(deposit, txs, cats, onDone = onDone, onDismiss = { reimb = false })
         selling -> AssetTradeDialog(deposit, onDone = onDone, onDismiss = { selling = false })
@@ -384,7 +389,8 @@ fun RepayPicker(deposit: Tx, txs: List<Tx>, cats: List<Category>, onDone: () -> 
             top = if (gdata.open().isNotEmpty()) ({ GroupDebtorsForDeposit(gdata, deposit) { g, m -> settleFrom = g to m } }) else null,
             onSellAsset = { selling = true },
             onReturn = { returning = true },
-            onReimb = { reimb = true }
+            onReimb = { reimb = true },
+            onPickMany = { l -> splitDang = true; splitSel = l }
         )
     }
 }
@@ -728,6 +734,22 @@ fun DangSection(tx: Tx, db: AppDb, cats: List<Category>, onClose: () -> Unit = {
     ) {
         val target = me.refundOf?.let { id -> all.firstOrNull { it.id == id } }
         when {
+            // واریزی که بین چند خرج تقسیم شده
+            me.reason == 21 -> {
+                val kids = all.filter { SplitLink.parentIdOf(it) == me.id && it.reason != 0 }.sortedBy { it.dedupKey }
+                Text("واریز تقسیم‌شده بین " + Fa.toFa(kids.size.toString()) + " خرج", fontWeight = FontWeight.SemiBold)
+                kids.forEach { k ->
+                    val e = k.refundOf?.let { id -> all.firstOrNull { it.id == id } }
+                    Text(
+                        Fa.toman(k.amount) + (if (k.reason == 4) " · دنگ " else " · برگشت ") +
+                            (e?.let { (if (it.note.isNotBlank()) it.note + " · " else "") + Fa.dayTitle(it.jDate) } ?: ""),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                TextButton(onClick = { scope.launch { SplitLink.undo(ctx, me.id); onClose() } }) {
+                    Text("حذف تقسیم", color = MaterialTheme.colorScheme.error)
+                }
+            }
             me.reason == 13 || me.reason == 14 -> {
                 Text(me.person ?: "", fontWeight = FontWeight.SemiBold)
                 Text(
@@ -794,7 +816,7 @@ fun DangSection(tx: Tx, db: AppDb, cats: List<Category>, onClose: () -> Unit = {
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "برگشتی " + Fa.toman(r.amount) + "  ·  " + Fa.dayTitle(r.jDate) + "  ·  " +
-                                    (if (r.bank == Banks.MANUAL) "نقدی" else Banks.name(r.bank)),
+                                    (if (SplitLink.isChild(r)) "بخشی از یک واریز" else if (r.bank == Banks.MANUAL) "نقدی" else Banks.name(r.bank)),
                                 Modifier.weight(1f), style = MaterialTheme.typography.bodySmall
                             )
                             TextButton(onClick = { scope.launch { Refunds.unlink(ctx, r) } }) {

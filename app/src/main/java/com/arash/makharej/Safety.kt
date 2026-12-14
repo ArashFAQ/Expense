@@ -91,6 +91,14 @@ object TxOps {
     suspend fun delete(ctx: Context, t: Tx) = withContext(Dispatchers.IO) {
         val db = AppDb.get(ctx)
         val dao = db.tx()
+        // ردیف فرعیِ یک واریز تقسیم‌شده: حذفش یعنی برداشتن کل تقسیم
+        val splitParent = SplitLink.parentIdOf(t)
+        if (splitParent != null && t.reason != 0) {
+            try { SplitLink.undo(ctx, splitParent) } catch (_: Exception) {}
+            return@withContext
+        }
+        // خودِ واریز تقسیم‌شده: ردیف‌های فرعی‌اش پاک می‌شوند
+        if (t.reason == 21) { try { SplitLink.undo(ctx, t.id) } catch (_: Exception) {} }
         // بازپرداخت‌های دنگ / قرض / بدهی که به این تراکنش وصل‌اند آزاد می‌شوند
         try { Refunds.releaseAll(ctx, t.id) } catch (_: Exception) {}
         dao.deleteByKeyPrefix("excess-${t.id}-")

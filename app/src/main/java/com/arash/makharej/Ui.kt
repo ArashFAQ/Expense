@@ -1026,6 +1026,7 @@ fun TxRow(t: Tx, cat: Category?, combined: Boolean = false, onClick: () -> Unit)
         t.excluded && t.reason == 1 -> { title = "انتقال بین حساب‌ها"; bg = neutral }
         t.excluded && t.reason == 3 -> { title = "انتقال به مفید"; bg = neutral }
         t.reason == 10 -> { title = "درخواست وجه (برگشت خورد)"; bg = neutral }
+        t.reason == 21 -> { title = "تقسیم بین چند خرج"; bg = neutral }
         t.reason == 15 -> { title = "قدیمی (حساب نمی‌شود)"; bg = neutral }
         t.excluded && t.reason == 2 -> { title = "حساب نمی‌شود"; bg = neutral }
         t.excluded && t.reason == 4 -> { title = "بازپرداخت دنگ"; bg = neutral }

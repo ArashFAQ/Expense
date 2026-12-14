@@ -113,6 +113,7 @@ fun TxEditor(
     var pickOut by remember(tx.id) { mutableStateOf(false) }
     var cashDang by remember(tx.id) { mutableStateOf(false) }
     var pickReturn by remember(tx.id) { mutableStateOf(false) }
+    var splitFor by remember(tx.id) { mutableStateOf<List<Tx>?>(null) }
     var pickReimb by remember(tx.id) { mutableStateOf(false) }
     var openPanel by remember(tx.id) { mutableStateOf("") } // dang / group / receipt
     var newCat by remember(tx.id) { mutableStateOf(false) }
@@ -125,7 +126,7 @@ fun TxEditor(
     val receipts = Receipts.counts[tx.id] ?: 0
 
     // حالت‌های خاص (قرض، دنگ گروهی، خرید دارایی، بازپرداخت و…) همان بخش قبلی را نشان می‌دهند
-    val special = tx.reason in setOf(4, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18) || tx.refundOf != null || Loans.isLoan(tx)
+    val special = tx.reason in setOf(4, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 21) || tx.refundOf != null || Loans.isLoan(tx)
     val ownLike = excluded && tx.reason in setOf(0, 1, 2, 3)
     val showCats = !excluded && !special && (!pendingDeposit || depositKind == 1)
     val col = if (tx.isExpense) ExpenseColor else IncomeColor
@@ -362,8 +363,10 @@ fun TxEditor(
     if (pickOut) OutPicker(tx, all, onDone = { pickOut = false; onCancel() }, onDismiss = { pickOut = false })
     if (pickReturn) ExpensePickerDialog(
         tx, all, cats, onPick = { e -> pickReturn = false; scope.launch { Refunds.linkReturn(ctx, tx.id, e.id); onCancel() } },
-        onDismiss = { pickReturn = false }, returnMode = true
+        onDismiss = { pickReturn = false }, returnMode = true,
+        onPickMany = { l -> pickReturn = false; splitFor = l }
     )
+    splitFor?.let { l -> SplitAllocDialog(tx, l, dang = false, onDone = { splitFor = null; onCancel() }, onDismiss = { splitFor = null }) }
     if (pickReimb) ReimbPicker(tx, all, cats, onDone = { pickReimb = false; onCancel() }, onDismiss = { pickReimb = false })
     if (cashDang && db != null) AmountDialog("دریافت نقدی دنگ", null, onOk = { rial ->
         cashDang = false
@@ -595,10 +598,12 @@ private fun ReturnsPanel(me: Tx, returns: List<Tx>) {
         returns.forEach { r ->
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "برگشت " + Fa.toman(r.amount) + "  ·  " + Fa.dayTitle(r.jDate) + "  ·  " + Banks.name(r.bank),
+                    "برگشت " + Fa.toman(r.amount) + "  ·  " + Fa.dayTitle(r.jDate) + "  ·  " + (if (SplitLink.isChild(r)) "بخشی از یک واریز" else Banks.name(r.bank)),
                     Modifier.weight(1f), style = MaterialTheme.typography.bodySmall
                 )
-                TextButton(onClick = { scope.launch { Refunds.unlink(ctx, r) } }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { scope.launch { Refunds.unlink(ctx, r) } }) {
+                    Text(if (SplitLink.isChild(r)) "حذف تقسیم" else "حذف", color = MaterialTheme.colorScheme.error)
+                }
             }
         }
         Text(

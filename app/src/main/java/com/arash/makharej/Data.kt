@@ -280,6 +280,13 @@ interface TxDao {
     @Query("UPDATE tx SET refundOf = :expenseId, excluded = 1, reason = 17, categoryId = NULL WHERE id = :id")
     suspend fun setReturn(id: Long, expenseId: Long)
 
+    /** واریزِ تقسیم‌شده بین چند خرج (reason = 21): خودش حساب نمی‌شود و ردیف‌های فرعی split-<id>-… جایش را می‌گیرند */
+    @Query("UPDATE tx SET excluded = 1, reason = 21, categoryId = NULL, refundOf = NULL WHERE id = :id")
+    suspend fun setSplitParent(id: Long)
+
+    @Query("SELECT * FROM tx WHERE dedupKey LIKE :prefix || '%'")
+    suspend fun byKeyPrefix(prefix: String): List<Tx>
+
     /** تنخواه: ۱۹ = منتظر برگشت، ۲۰ = برگشت خورد (person = dep:<واریز>)؛ برگشت تنخواه (واریز) = ۱۸ */
     @Query("UPDATE tx SET reason = :r, excluded = 1, person = :p WHERE id = :id")
     suspend fun setReimb(id: Long, r: Int, p: String?)

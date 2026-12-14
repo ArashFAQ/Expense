@@ -81,6 +81,12 @@ object Refunds {
 
     /** اتصال را برمی‌دارد؛ دریافت نقدی پاک می‌شود، واریز بانکی به حالت عادی (طبق نقش حساب) برمی‌گردد */
     suspend fun unlink(ctx: Context, deposit: Tx) {
+        // ردیف فرعیِ یک واریز تقسیم‌شده: برداشتنش یعنی برداشتن کل تقسیم
+        val splitParent = SplitLink.parentIdOf(deposit)
+        if (splitParent != null && deposit.reason != 0) {
+            SplitLink.undo(ctx, splitParent)
+            return
+        }
         val dao = AppDb.get(ctx).tx()
         dao.deleteByKeyPrefix("excess-${deposit.id}-")
         // آخرین بازپرداخت دنگ برداشته شد → خرج دیگر دنگی نیست
@@ -142,9 +148,13 @@ fun ExpensePickerDialog(
     onSellAsset: (() -> Unit)? = null,
     onReturn: (() -> Unit)? = null,
     onReimb: (() -> Unit)? = null,
-    returnMode: Boolean = false
+    returnMode: Boolean = false,
+    onPickMany: ((List<Tx>) -> Unit)? = null
 ) {
     var q by remember { mutableStateOf("") }
+    // چند خرج با هم: واریزی که بین چند خرج تقسیم می‌شود
+    var multi by remember { mutableStateOf(false) }
+    val chosen = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
     val catById = cats.associateBy { it.id }
     val list = txs.filter {
         it.isExpense && !it.excluded && it.ts <= deposit.ts + 60_000 && it.ts >= deposit.ts - Refunds.WINDOW
@@ -153,8 +163,8 @@ fun ExpensePickerDialog(
         qq.isEmpty() || e.note.contains(qq, true) ||
             (e.categoryId?.let { catById[it]?.name }?.contains(qq, true) == true) ||
             (e.amount / 10).toString().contains(Fa.toEn(qq))
-    }.sortedByDescending { it.ts }
-    val loans = if (returnMode) emptyList() else Loans.open(txs).filter { o ->
+    }.sortedWith(if (returnMode) compareByDescending<Tx> { it.ts } else compareByDescending<Tx> { it.shared }.thenByDescending { it.ts })
+    val loans = if (returnMode || multi) emptyList() else Loans.open(txs).filter { o ->
         val qq = q.trim()
         o.loan.ts <= deposit.ts + 60_000 &&
             (qq.isEmpty() || (o.loan.person ?: "").contains(qq, true) || o.loan.note.contains(qq, true))
@@ -179,6 +189,12 @@ fun ExpensePickerDialog(
                 if (onReturn != null || onReimb != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (onReturn != null) OutlinedButton(onClick = onReturn, modifier = Modifier.weight(1f)) { Text("↩ برگشت خرید") }
                     if (onReimb != null) OutlinedButton(onClick = onReimb, modifier = Modifier.weight(1f)) { Text("💼 برگشت تنخواه") }
+                }
+                if (onPickMany != null && !deposit.isExpense) Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("چند خرج را با هم انتخاب کنم", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = multi, onCheckedChange = { multi = it; chosen.clear() })
                 }
                 if (returnMode) Text(
                     "خریدی که پولش برگشت را انتخاب کن؛ این واریز درآمد حساب نمی‌شود و از همان خرید کم می‌شود.",
@@ -224,10 +240,14 @@ fun ExpensePickerDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { onPick(e) }
+                                .clickable { if (multi) { if (e.id in chosen) chosen.remove(e.id) else chosen.add(e.id) } else onPick(e) }
                                 .padding(vertical = 8.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (multi) {
+                                androidx.compose.material3.Checkbox(checked = e.id in chosen, onCheckedChange = null)
+                                Spacer(Modifier.width(6.dp))
+                            }
                             CatBadge(c?.uiColor() ?: MaterialTheme.colorScheme.outline, c?.uiIcon() ?: CatIcons.unknown, 38.dp)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
@@ -249,7 +269,15 @@ fun ExpensePickerDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("انصراف") } }
+        confirmButton = {
+            Row {
+                if (multi && onPickMany != null) TextButton(
+                    enabled = chosen.isNotEmpty(),
+                    onClick = { onPickMany(chosen.mapNotNull { id -> txs.firstOrNull { it.id == id } }) }
+                ) { Text("ادامه (" + Fa.toFa(chosen.size.toString()) + ")") }
+                TextButton(onClick = onDismiss) { Text("انصراف") }
+            }
+        }
     )
 }
 
