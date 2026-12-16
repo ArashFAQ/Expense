@@ -163,7 +163,7 @@ fun ExpensePickerDialog(
         qq.isEmpty() || e.note.contains(qq, true) ||
             (e.categoryId?.let { catById[it]?.name }?.contains(qq, true) == true) ||
             (e.amount / 10).toString().contains(Fa.toEn(qq))
-    }.sortedWith(if (returnMode) compareByDescending<Tx> { it.ts } else compareByDescending<Tx> { it.shared }.thenByDescending { it.ts })
+    }.sortedByDescending { it.ts } // جدیدترین بالا؛ خرج دنگی با برچسب «دنگی» مشخص است
     val loans = if (returnMode || multi) emptyList() else Loans.open(txs).filter { o ->
         val qq = q.trim()
         o.loan.ts <= deposit.ts + 60_000 &&
