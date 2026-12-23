@@ -157,16 +157,17 @@ object DailyWealth {
 
     private fun fa(n: Int) = Fa.toFa(n.toString())
 
-    /** نمودار روزانه‌ی ماه جاری: روزهای ماه کامل، خط تا امروز */
+    /** نمودار روزانه‌ی ماه انتخابی، با عدد زنده فقط برای امروز */
     fun dailyData(
         ctx: Context, txs: List<Tx>, trades: List<StockTrade>, gifts: List<GiftCard>,
-        liveTotal: Long, liveBank: Long, liveInv: Long
+        liveTotal: Long, liveBank: Long, liveInv: Long, ym: Int = Jalali.currentYm()
     ): WealthChartData {
         val now = Jalali.fromMillis(System.currentTimeMillis())
-        val jy = now[0]
-        val jm = now[1]
-        val today = now[2]
+        val jy = ym / 100
+        val jm = ym % 100
         val days = JalaliCal.monthLength(jy, jm)
+        val current = jy == now[0] && jm == now[1]
+        val lastDay = if (current) now[2] else days
         val before = latestBefore(ctx, dayKey(jy, jm, 1))
         var lastInv: Long? = before?.invest
         var other = if (before != null) before.total - before.bank - before.invest else 0L
@@ -174,11 +175,11 @@ object DailyWealth {
         val bank = ArrayList<Long?>()
         val inv = ArrayList<Long?>()
         for (d in 1..days) {
-            if (d > today) {
+            if (d > lastDay) {
                 total.add(null); bank.add(null); inv.add(null)
                 continue
             }
-            val st: DaySnap? = if (d == today) DaySnap(liveTotal, liveBank, liveInv) else get(ctx, dayKey(jy, jm, d))
+            val st: DaySnap? = if (current && d == lastDay) DaySnap(liveTotal, liveBank, liveInv) else get(ctx, dayKey(jy, jm, d))
             if (st != null) {
                 lastInv = st.invest
                 other = st.total - st.bank - st.invest
@@ -194,12 +195,12 @@ object DailyWealth {
             }
         }
         val mName = Fa.monthName(jy * 100 + jm)
-        val shown = (listOf(1, 5, 10, 15, 20, 25, 30).filter { it <= days && abs(it - today) > 2 } + today).toSet()
+        val shown = (listOf(1, 5, 10, 15, 20, 25, 30).filter { it <= days && abs(it - lastDay) > 2 } + lastDay).toSet()
         val xl = (1..days).map { d -> if (d in shown) fa(d) else null }
         val titles = (1..days).map { d -> fa(d) + " " + mName + " " + fa(jy) }
         val first = total.indexOfFirst { it != null }.coerceAtLeast(0)
         val refName = if (first == 0) "اول $mName" else fa(first + 1) + " " + mName
-        return WealthChartData(true, days, today - 1, total, bank, inv, xl, titles, "روز قبل", first, refName)
+        return WealthChartData(true, days, lastDay - 1, total, bank, inv, xl, titles, "روز قبل", first, refName)
     }
 
     /** نمودار ماهانه: عدد هر ماه (ماه جاری از عدد زنده) */
@@ -253,14 +254,10 @@ fun WealthCharts(
 ) {
     val ctx = LocalContext.current
     var daily by rememberSaveable { mutableStateOf(true) }
-    val data by produceState<WealthChartData?>(null, txs, trades, gifts, total, bank, invest, daily, tick) {
-        val wantDaily = daily
-        value = withContext(Dispatchers.Default) {
-            if (wantDaily) DailyWealth.dailyData(ctx, txs, trades, gifts, total, bank, invest)
-            else DailyWealth.monthlyData(ctx, txs, trades, gifts, total, bank, invest)
-        }
-    }
-    val d = data
+    val currentYm = Jalali.currentYm()
+    var offset by rememberSaveable { mutableIntStateOf(0) }
+    val index = currentYm / 100 * 12 + currentYm % 100 - 1 - offset
+    val ym = index / 12 * 100 + index % 12 + 1
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             Row(
@@ -271,7 +268,28 @@ fun WealthCharts(
                 WcModeChip("روزانه", daily) { daily = true }
             }
         }
-        if (d != null && d.n > 0) WcBody(d)
+        if (daily) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                androidx.compose.material3.TextButton(enabled = offset < 24, onClick = { offset++ }) { Text("ماه قبل") }
+                Text(Fa.monthName(ym) + " " + Fa.toFa((ym / 100).toString()), fontWeight = FontWeight.Bold)
+                androidx.compose.material3.TextButton(enabled = offset > 0, onClick = { offset-- }) { Text("ماه بعد") }
+            }
+            if (offset > 0) {
+                androidx.compose.material3.TextButton(onClick = { offset = 0 }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text("بازگشت به ماه جاری")
+                }
+            }
+        }
+        androidx.compose.runtime.key(daily, ym, currentYm) {
+            val data by produceState<WealthChartData?>(null, txs, trades, gifts, total, bank, invest, tick) {
+                value = withContext(Dispatchers.Default) {
+                    if (daily) DailyWealth.dailyData(ctx, txs, trades, gifts, total, bank, invest, ym)
+                    else DailyWealth.monthlyData(ctx, txs, trades, gifts, total, bank, invest)
+                }
+            }
+            data?.let { WcBody(it, daily && ym != currentYm) }
+        }
     }
 }
 
@@ -289,7 +307,7 @@ private fun WcModeChip(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun WcBody(d: WealthChartData) {
+private fun WcBody(d: WealthChartData, historical: Boolean) {
     var sel by remember(d.isDaily, d.n) { mutableIntStateOf(d.last) }
     val s = sel.coerceIn(0, d.last)
     val label = MaterialTheme.colorScheme.onSurfaceVariant
@@ -339,7 +357,7 @@ private fun WcBody(d: WealthChartData) {
             Text(if (iv != null) millionsText(iv) else "—", style = MaterialTheme.typography.bodySmall)
         }
         Text(
-            if (s == d.last) {
+            if (!historical && s == d.last) {
                 if (d.isDaily) "عدد امروز با هر بار باز شدن اپ و این صفحه به‌روز می‌شود" else "عدد ماه جاری با هر بار باز شدن این صفحه به‌روز می‌شود"
             } else {
                 "آخرین عددی که در این " + (if (d.isDaily) "روز" else "ماه") + " دیده شد · روی نمودار بزن یا بکش"
@@ -493,27 +511,35 @@ private fun WcBlock(
                 )
             }
 
-            // نقطه‌ی اول و آخر با عدد، و نقطه‌ی انتخاب‌شده
+            // نقطه‌های ابتدا و انتها و انتخاب کاربر
             for (i in listOf(firstNN, lastNN, sel).distinct()) {
                 val x = values.getOrNull(i) ?: continue
                 val o = Offset(px(i), y(x))
                 if (i == sel) {
-                    drawCircle(color, 6.dp.toPx(), o)
+                    drawCircle(color, 3.dp.toPx(), o)
                 } else {
-                    drawCircle(surface, 5.dp.toPx(), o)
-                    drawCircle(color, 5.dp.toPx(), o, style = Stroke(2.dp.toPx()))
+                    drawCircle(surface, 2.dp.toPx(), o)
+                    drawCircle(color, 2.dp.toPx(), o, style = Stroke(1.dp.toPx()))
                 }
             }
-            for (i in listOf(firstNN, lastNN).distinct()) {
+            // اولویت با عدد انتخابی است. برچسب‌های نزدیک را حذف کن.
+            val occupied = mutableListOf<ClosedFloatingPointRange<Float>>()
+            val pad = 3.dp.toPx()
+            for (i in listOf(sel, firstNN, lastNN).distinct()) {
                 val x = values.getOrNull(i) ?: continue
-                val o = Offset(px(i), y(x))
                 val t = tm.measure(mil(x), small.copy(color = ink, fontWeight = FontWeight.Bold))
-                val tx = when {
-                    firstNN == lastNN -> o.x - t.size.width / 2f
-                    i == firstNN -> o.x - 2.dp.toPx()
-                    else -> o.x - t.size.width + 2.dp.toPx()
-                }.coerceIn(0f, size.width - t.size.width)
-                drawText(t, topLeft = Offset(tx, (o.y - t.size.height - 6.dp.toPx()).coerceAtLeast(0f)))
+                val w = t.size.width + 2 * pad
+                val h = t.size.height + 2 * pad
+                if (w > size.width - left) continue
+                val start = (px(i) - w / 2).coerceIn(left, size.width - w)
+                val end = start + w
+                if (occupied.any { start < it.endInclusive + pad && end + pad > it.start }) continue
+                occupied.add(start..end)
+                val above = y(x) - h - 5.dp.toPx()
+                val ty = if (above >= 0f) above else y(x) + 5.dp.toPx()
+                drawRoundRect(surface, Offset(start, ty), androidx.compose.ui.geometry.Size(w, h),
+                    androidx.compose.ui.geometry.CornerRadius(pad, pad))
+                drawText(t, topLeft = Offset(start + pad, ty + pad))
             }
 
             // برچسب محور افقی (فقط زیر نمودار آخر)
