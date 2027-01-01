@@ -49,9 +49,27 @@ jobs:
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk Makharej-${{ github.run_number }}.apk
 
+      - name: Prepare release notes from the in-app changelog
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, json
+          src = pathlib.Path('app/src/main/java/com/arash/makharej/Changelog.kt').read_text()
+          version = os.environ['GITHUB_RUN_NUMBER']
+          block = re.search(r'(?ms)^ +'+version+r' to listOf\(\n(.*?)^        \)', src)
+          notes = []
+          if block:
+              for line in block[1].splitlines():
+                  try:
+                      notes.append('- ' + json.loads(line.strip().rstrip(',')))
+                  except (ValueError, TypeError):
+                      continue
+          pathlib.Path('release-notes.md').write_text('\n'.join(notes) or 'نسخه ' + version)
+          PY
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: نسخه ${{ github.run_number }}
+          body_path: release-notes.md
           files: Makharej-${{ github.run_number }}.apk

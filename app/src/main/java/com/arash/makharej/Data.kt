@@ -692,11 +692,18 @@ private val MIGRATION_18_19 = object : Migration(18, 19) {
     }
 }
 
+private val MIGRATION_20_21 = object : Migration(20, 21) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS BankClose (bank TEXT NOT NULL, day INTEGER NOT NULL, rial INTEGER NOT NULL, PRIMARY KEY(bank, day))")
+    }
+}
+
 @Database(
-    entities = [Tx::class, Category::class, Asset::class, Stock::class, StockTrade::class, Due::class, Split::class, DGroup::class, DMember::class, DExpense::class, DSettle::class, AssetTrade::class, AssetDeal::class, GiftCard::class],
-    version = 20, exportSchema = false
+    entities = [Tx::class, Category::class, Asset::class, Stock::class, StockTrade::class, Due::class, Split::class, DGroup::class, DMember::class, DExpense::class, DSettle::class, AssetTrade::class, AssetDeal::class, GiftCard::class, BankClose::class],
+    version = 21, exportSchema = false
 )
 abstract class AppDb : RoomDatabase() {
+    abstract fun closes(): BankCloseDao
     abstract fun tx(): TxDao
     abstract fun cat(): CatDao
     abstract fun asset(): AssetDao
@@ -719,7 +726,7 @@ abstract class AppDb : RoomDatabase() {
 
         fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "makharej.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         DEFAULT_CATS.forEachIndexed { i, n ->

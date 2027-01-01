@@ -202,8 +202,16 @@ object Wealth {
         return if (at > 0) p.getLong("bal_$bank", 0L) to at else null
     }
 
+    @Synchronized
     fun setManual(ctx: Context, bank: String, rial: Long?) {
         val e = prefs(ctx).edit()
+        // Preserve superseded balances in the same preferences included in backups.
+        manual(ctx, bank)?.let { (value, at) ->
+            e.putLong("bankAnchor:$bank:$at", value)
+        }
+        if (rial == null) {
+            e.putLong("bankReset:$bank:" + System.currentTimeMillis(), 1L)
+        }
         if (rial == null) e.remove("bal_$bank").remove("balAt_$bank")
         else e.putLong("bal_$bank", rial).putLong("balAt_$bank", System.currentTimeMillis())
         e.apply()
@@ -333,6 +341,7 @@ fun AssetsTab(txs: List<Tx>, db: AppDb, cats: List<Category> = emptyList()) {
     val trades by remember { db.stock().trades() }.collectAsState(initial = emptyList())
     val holdings = remember(stocks, trades) { stocks.map { s -> Holding(s, trades.filter { it.stockId == s.id }) } }
     val balances = remember(txs, tick, trades) { Wealth.latestBalances(ctx, txs, trades) }
+    var chartBank by remember { mutableStateOf<String?>(null) }
     var balEdit by remember { mutableStateOf<Tx?>(null) }
     val visible = balances.filter { !Wealth.hidden(ctx, it.bank) }
     val hidden = balances.filter { Wealth.hidden(ctx, it.bank) }
@@ -449,7 +458,7 @@ fun AssetsTab(txs: List<Tx>, db: AppDb, cats: List<Category> = emptyList()) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Text("موجودی بانک‌ها", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "آخرین مانده‌ای که در پیامک هر بانک آمده. اگر درست نیست، رویش بزن و موجودی فعلی را وارد کن یا پنهانش کن.",
+                        "برای دیدن نمودار، ویرایش موجودی یا پنهان کردن حساب روی آن بزن.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (balances.isEmpty() && activeGifts.isEmpty()) Text("هنوز پیامکی با مانده ثبت نشده.", Modifier.padding(top = 8.dp))
@@ -457,7 +466,7 @@ fun AssetsTab(txs: List<Tx>, db: AppDb, cats: List<Category> = emptyList()) {
                         AssetRow(
                             Icons.Outlined.AccountBalance, BankColor, Banks.name(t.bank),
                             "به‌روز شده " + ago(t.ts), Fa.toman(t.balance ?: 0), bank = t.bank
-                        ) { balEdit = t }
+                        ) { chartBank = t.bank }
                     }
                     // کیف پول نقد
                     CashWalletRow(txs, onChanged = { tick++ }) { title, sub, value, warn, onClick ->
@@ -636,6 +645,11 @@ fun AssetsTab(txs: List<Tx>, db: AppDb, cats: List<Category> = emptyList()) {
         }, onDismiss = { editing = null })
     }
 
+    balances.firstOrNull { it.bank == chartBank }?.let { current ->
+        BankHistoryDialog(db, current, txs, trades,
+            onEdit = { chartBank = null; balEdit = current },
+            onClose = { chartBank = null })
+    }
     balEdit?.let { t ->
         val money = remember(t.bank) { MoneyState(t.balance ?: 0L, Money.rialUnit(ctx)) }
         val v = money.rial

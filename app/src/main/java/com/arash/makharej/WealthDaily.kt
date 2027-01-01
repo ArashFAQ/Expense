@@ -294,7 +294,7 @@ fun WealthCharts(
 }
 
 @Composable
-private fun WcModeChip(text: String, on: Boolean, onClick: () -> Unit) {
+internal fun WcModeChip(text: String, on: Boolean, onClick: () -> Unit) {
     Text(
         text,
         Modifier.clip(RoundedCornerShape(15.dp))
@@ -374,7 +374,7 @@ private fun WcBody(d: WealthChartData, historical: Boolean) {
 }
 
 @Composable
-private fun WcBlock(
+internal fun WcBlock(
     name: String, color: Color, dashed: Boolean, thick: Boolean,
     values: List<Long?>, d: WealthChartData, sel: Int, onSel: (Int) -> Unit, showX: Boolean
 ) {
@@ -423,7 +423,7 @@ private fun WcBlock(
     val span = (maxV - minV).coerceAtLeast(maxV / 10).coerceAtLeast(10_000_000L)
     val cands = listOf(1L, 2L, 5L, 10L, 20L, 25L, 50L, 100L, 200L, 250L, 500L, 1000L, 2000L, 5000L, 10000L).map { it * 10_000_000L }
     val step = cands.firstOrNull { it * 3 >= span * 1.2 } ?: cands.last()
-    val lo = ((minV - span / 5) / step).coerceAtLeast(0) * step
+    val lo = if (minV < 0L) Math.floorDiv(minV - span / 5, step) * step else ((minV - span / 5) / step).coerceAtLeast(0) * step
     var hi = ((maxV + span / 5 + step - 1) / step) * step
     if (hi <= lo) hi = lo + step
     val hiF = hi
